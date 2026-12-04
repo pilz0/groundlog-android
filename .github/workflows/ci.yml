@@ -20,7 +20,7 @@ jobs:
       - run: echo "$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator" >> "$GITHUB_PATH"
       - run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
       - run: ./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: groundlog-debug
           path: app/build/outputs/apk/debug/*.apk
@@ -59,7 +59,7 @@ jobs:
           persist-credentials: false
       - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086
       - run: nix flake check --no-update-lock-file && nix build --no-update-lock-file .#release
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: groundlog-release-unsigned
           path: |
@@ -96,7 +96,7 @@ jobs:
           "$tools/apksigner" verify --verbose signed/groundlog.apk
           jarsigner -keystore "$keyfile" -storepass:env STORE_PASSWORD -keypass:env KEY_PASSWORD -signedjar signed/groundlog.aab unsigned/groundlog-unsigned.aab "$KEY_ALIAS"
           jarsigner -verify -strict -keystore "$keyfile" -storepass:env STORE_PASSWORD signed/groundlog.aab "$KEY_ALIAS"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: groundlog-signed
           path: |
