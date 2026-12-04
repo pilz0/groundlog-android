@@ -47,7 +47,10 @@ jobs:
           ls -l /dev/kvm
           trap 'cat "$RUNNER_TEMP/emulator.log" || true; adb emu kill || true' EXIT
           sdkmanager "platform-tools" "emulator" "system-images;android-35;google_apis;x86_64"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
           echo no | avdmanager create avd --name smoke --package "system-images;android-35;google_apis;x86_64"
+          avdmanager list avd
           "$ANDROID_HOME/emulator/emulator" -avd smoke -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader_indirect >"$RUNNER_TEMP/emulator.log" 2>&1 &
           timeout 300 adb wait-for-device
           timeout 300 bash -c 'until adb shell getprop sys.boot_completed | grep -q 1; do sleep 2; done'
