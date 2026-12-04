@@ -100,3 +100,24 @@ jobs:
             signed/groundlog.apk
             signed/groundlog.aab
           if-no-files-found: error
+  publish:
+    needs: sign
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: groundlog-signed
+          path: signed
+      - name: Publish signed release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          mv signed/groundlog.apk "signed/groundlog-${TAG}.apk"
+          mv signed/groundlog.aab "signed/groundlog-${TAG}.aab"
+          (cd signed && sha256sum groundlog-*.apk groundlog-*.aab > SHA256SUMS)
+          gh release create "$TAG" --title "$TAG" --generate-notes signed/groundlog-*.apk signed/groundlog-*.aab signed/SHA256SUMS
