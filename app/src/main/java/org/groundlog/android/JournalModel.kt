@@ -1,11 +1,22 @@
 package org.groundlog.android
 
+import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Application
+import android.content.pm.PackageManager
+import android.location.Geocoder
+import android.location.LocationManager
+import android.os.Build
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Bundle
 import android.util.LruCache
+import androidx.core.content.ContextCompat
+import androidx.core.location.LocationManagerCompat
+import androidx.core.os.CancellationSignal
+import java.io.File
+import java.security.MessageDigest
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -19,17 +30,20 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
 import kotlinx.coroutines.withContext
 
 internal enum class Page {
     Explore,
+    Map,
     Mine,
     Detail,
     Compose,
     Settings,
 }
 
-internal class JournalModel(app: Application, private val state: SavedStateHandle) :
+internal class JournalModel(private val app: Application, private val state: SavedStateHandle) :
     AndroidViewModel(app) {
     private val storage = Storage(app)
     var configuration by mutableStateOf(Storage.Configuration())
@@ -63,6 +77,9 @@ internal class JournalModel(app: Application, private val state: SavedStateHandl
         private set
 
     var entries by mutableStateOf(emptyList<Find>())
+        private set
+
+    var located by mutableStateOf(emptyList<Find>())
         private set
 
     var more by mutableStateOf(false)
@@ -156,6 +173,7 @@ internal class JournalModel(app: Application, private val state: SavedStateHandl
             selected = null
             refresh()
         }
+        if (next == Page.Map) loadMap()
     }
 
     fun notify(value: String) {
@@ -192,6 +210,7 @@ internal class JournalModel(app: Application, private val state: SavedStateHandl
             Page.Detail -> go(returnPage)
             Page.Compose -> go(editorDestination())
             Page.Settings,
+            Page.Map,
             Page.Mine -> go(Page.Explore)
             else -> Unit
         }
@@ -275,8 +294,27 @@ internal class JournalModel(app: Application, private val state: SavedStateHandl
             }
     }
 
+    fun loadMap() {
+        feedJob?.cancel()
+        val generation = ++fetchGeneration
+        val s = settings
+        if (s.server.isBlank()) return
+        loading = true
+        feedJob =
+            viewModelScope.launch {
+                try {
+                    val rows = Journal(s, storage).located()
+                    if (generation == fetchGeneration) located = rows
+                } catch (e: Exception) {
+                    if (generation == fetchGeneration) failed(e)
+                } finally {
+                    if (generation == fetchGeneration) loading = false
+                }
+            }
+    }
+
     fun openFind(f: Find) {
-        returnPage = page.takeIf { it == Page.Mine } ?: Page.Explore
+        returnPage = page.takeIf { it == Page.Mine || it == Page.Map } ?: Page.Explore
         if (pending) return
         transition(Page.Detail)
         selected = f
@@ -298,10 +336,42 @@ internal class JournalModel(app: Application, private val state: SavedStateHandl
             }
     }
 
-    private fun invalidatePhotos() {
+    /** Drops decoded bitmaps, and the on-disk copy of [id] whose photo may have changed. */
+    private fun invalidatePhotos(id: Long = 0) {
         synchronized(cache) {
             cacheGeneration++
             cache.evictAll()
+            if (id != 0L) diskPhoto(settings, id).delete()
+        }
+    }
+
+    private val photoDir by lazy { File(app.cacheDir, "photos") }
+
+    private fun diskPhoto(s: Settings, id: Long): File {
+        val name = MessageDigest.getInstance("SHA-256").digest("${s.scope}\n$id".toByteArray())
+        return File(photoDir, name.joinToString("") { "%02x".format(it) })
+    }
+
+    // ponytail: another author's replaced photo shows until the copy is a week old; add a server
+    // ETag or photo version if that staleness matters.
+    private fun cachedPhoto(file: File): ByteArray? =
+        file
+            .takeIf { it.isFile && System.currentTimeMillis() - it.lastModified() < PHOTO_MAX_AGE }
+            ?.let { runCatching { it.readBytes() }.getOrNull() }
+
+    private fun storePhoto(file: File, data: ByteArray) {
+        runCatching {
+            photoDir.mkdirs()
+            val tmp = File(photoDir, file.name + ".tmp")
+            tmp.writeBytes(data)
+            if (!tmp.renameTo(file)) tmp.delete()
+            // Keep the newest photos within the budget; the OS may also clear cacheDir.
+            val files = photoDir.listFiles().orEmpty().sortedByDescending { it.lastModified() }
+            var total = 0L
+            for (f in files) {
+                total += f.length()
+                if (total > PHOTO_CACHE_BYTES) f.delete()
+            }
         }
     }
 
@@ -313,10 +383,20 @@ internal class JournalModel(app: Application, private val state: SavedStateHandl
             return it
         }
         return withContext(Dispatchers.IO) {
-            val data = Journal(s, storage).image(id)
-            safeBitmap(data, maxDim)?.also { bitmap ->
-                synchronized(cache) { if (cacheGeneration == generation) cache.put(key, bitmap) }
+            val file = diskPhoto(s, id)
+            val disk = cachedPhoto(file)
+            val data = disk ?: Journal(s, storage).image(id)
+            val bitmap = safeBitmap(data, maxDim)
+            synchronized(cache) {
+                if (cacheGeneration == generation) {
+                    if (bitmap == null) file.delete()
+                    else {
+                        cache.put(key, bitmap)
+                        if (disk == null) storePhoto(file, data)
+                    }
+                }
             }
+            bitmap
         }
     }
 
@@ -393,6 +473,8 @@ internal class JournalModel(app: Application, private val state: SavedStateHandl
                 putString("file", d.file)
                 putBoolean("existing", d.existingPhoto)
                 putBoolean("remove", d.removePhoto)
+                d.latitude?.let { putDouble("lat", it) }
+                d.longitude?.let { putDouble("lon", it) }
             }
         queueDraft(s, d, version)
     }
@@ -422,6 +504,8 @@ internal class JournalModel(app: Application, private val state: SavedStateHandl
                 file = data.getString("file").orEmpty(),
                 existingPhoto = data.getBoolean("existing"),
                 removePhoto = data.getBoolean("remove"),
+                latitude = if (data.containsKey("lat")) data.getDouble("lat") else null,
+                longitude = if (data.containsKey("lon")) data.getDouble("lon") else null,
             )
         val version = data.getLong("version")
         val stored =
@@ -531,6 +615,71 @@ internal class JournalModel(app: Application, private val state: SavedStateHandl
         change(draft.copy(file = "", removePhoto = true), photoChanged = true)
     }
 
+    fun setCoordinates(latitude: Double?, longitude: Double?) {
+        change(draft.copy(latitude = latitude, longitude = longitude))
+    }
+
+    /** Typed place name to coordinates via the platform geocoder. */
+    fun geocode(query: String) {
+        val text = query.trim()
+        if (text.isEmpty() || pending) return
+        viewModelScope.launch {
+            try {
+                val hit =
+                    withContext(Dispatchers.IO) {
+                        require(Geocoder.isPresent()) { "No geocoder is available on this device." }
+                        @Suppress("DEPRECATION")
+                        Geocoder(getApplication()).getFromLocationName(text, 1)?.firstOrNull()
+                    }
+                requireNotNull(hit) { "No place found for “$text”." }
+                if (page == Page.Compose) setCoordinates(hit.latitude, hit.longitude)
+            } catch (e: Exception) {
+                failed(e)
+            }
+        }
+    }
+
+    /** Call after the location permission is granted. */
+    @SuppressLint("MissingPermission")
+    fun useCurrentLocation() {
+        val app = getApplication<Application>()
+        fun granted(permission: String) =
+            ContextCompat.checkSelfPermission(app, permission) == PackageManager.PERMISSION_GRANTED
+        val fine = granted(Manifest.permission.ACCESS_FINE_LOCATION)
+        if (!fine && !granted(Manifest.permission.ACCESS_COARSE_LOCATION))
+            return notify("Allow location access to use your current position.")
+        val manager = app.getSystemService(LocationManager::class.java)
+        // GPS requires precise permission; the user may grant only approximate location.
+        val candidates = buildList {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) add(LocationManager.FUSED_PROVIDER)
+            if (fine) add(LocationManager.GPS_PROVIDER)
+            add(LocationManager.NETWORK_PROVIDER)
+        }
+        val provider =
+            candidates.firstOrNull { it in manager.allProviders && manager.isProviderEnabled(it) }
+                ?: return notify("Turn on location services to use your current position.")
+        viewModelScope.launch {
+            try {
+                val location = suspendCancellableCoroutine { result ->
+                    val signal = CancellationSignal()
+                    result.invokeOnCancellation { signal.cancel() }
+                    LocationManagerCompat.getCurrentLocation(
+                        manager,
+                        provider,
+                        signal,
+                        ContextCompat.getMainExecutor(app),
+                    ) {
+                        result.resume(it)
+                    }
+                }
+                if (location == null) notify("Current location unavailable. Try again outside.")
+                else if (page == Page.Compose) setCoordinates(location.latitude, location.longitude)
+            } catch (e: Exception) {
+                failed(e)
+            }
+        }
+    }
+
     fun readLabel() {
         if (readingAI || readingPhoto || pending || draft.file.isBlank()) return
         val p = configuration.profile(settings.provider)
@@ -578,7 +727,7 @@ internal class JournalModel(app: Application, private val state: SavedStateHandl
                 storage.ordered { clearDraft(s, snapshot, version + 1) }.await()
                 state.remove<Bundle>("editorDraft")
                 dirty = false
-                invalidatePhotos()
+                invalidatePhotos(snapshot.id)
                 draft = Draft()
                 pending = false
                 go(Page.Mine)
@@ -613,7 +762,7 @@ internal class JournalModel(app: Application, private val state: SavedStateHandl
                     else -> return@launch
                 }
                 pending = false
-                invalidatePhotos()
+                invalidatePhotos(if (action == "Delete") f.id else 0)
                 if (action != "Report") go(returnPage)
                 notify(
                     when (action) {
@@ -724,6 +873,9 @@ internal class JournalModel(app: Application, private val state: SavedStateHandl
             }
     }
 }
+
+private const val PHOTO_MAX_AGE = 7L * 24 * 60 * 60 * 1000
+private const val PHOTO_CACHE_BYTES = 64L shl 20
 
 internal fun clipFindText(value: String): String {
     if (value.length <= 240 || value.codePointCount(0, value.length) <= 240) return value

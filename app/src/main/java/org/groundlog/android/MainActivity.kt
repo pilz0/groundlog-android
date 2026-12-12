@@ -97,6 +97,7 @@ private fun Groundlog(model: JournalModel) {
             val tabs =
                 listOf(
                     Page.Explore to "Explore",
+                    Page.Map to "Map",
                     Page.Mine to "My finds",
                     Page.Settings to "Settings",
                 )
@@ -137,6 +138,7 @@ private fun Groundlog(model: JournalModel) {
                         when (model.page) {
                             Page.Explore,
                             Page.Mine -> Feed(model)
+                            Page.Map -> FindsMap(model)
                             Page.Settings -> SettingsScreen(model)
                             Page.Compose -> ComposeFind(model)
                             Page.Detail -> Detail(model)
@@ -159,6 +161,11 @@ private fun NavGlyph(page: Page) {
                 for (x in listOf(3, 13)) for (y in listOf(3, 13)) {
                     drawRect(ink, Offset(x * u, y * u), Size(7 * u, 7 * u), style = stroke)
                 }
+            Page.Map -> {
+                drawCircle(ink, 3f * u, Offset(12 * u, 9 * u), style = stroke)
+                drawLine(ink, Offset(12 * u, 12 * u), Offset(12 * u, 21 * u), 1.8f * u)
+                drawArc(ink, 150f, 240f, false, Offset(6 * u, 3 * u), Size(12 * u, 12 * u), style = stroke)
+            }
             Page.Mine -> {
                 drawCircle(ink, 3.4f * u, Offset(12 * u, 7 * u), style = stroke)
                 drawArc(
@@ -362,6 +369,24 @@ private fun Detail(vm: JournalModel) {
                 color = MaterialTheme.colorScheme.primary,
             )
             Text(value, style = MaterialTheme.typography.bodyLarge)
+        }
+        if (f.latitude != null && f.longitude != null) {
+            val context = LocalContext.current
+            val label = "%.5f, %.5f".format(java.util.Locale.ROOT, f.latitude, f.longitude)
+            TextButton(
+                onClick = {
+                    runCatching {
+                        context.startActivity(
+                            android.content.Intent(
+                                android.content.Intent.ACTION_VIEW,
+                                android.net.Uri.parse("geo:0,0?q=$label"),
+                            )
+                        )
+                    }
+                }
+            ) {
+                Text("Open $label in maps ↗")
+            }
         }
         if (vm.configuration.hasToken(vm.settings))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

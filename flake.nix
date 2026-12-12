@@ -40,7 +40,7 @@
     }).wrapped;
     release = gradle2nix.builders.${system}.buildGradlePackage {
       pname = "groundlog-android";
-      version = "0.1.0";
+      version = "0.2.0";
       inherit gradle;
       buildJdk = pkgs.jdk17;
       lockFile = ./gradle.lock;

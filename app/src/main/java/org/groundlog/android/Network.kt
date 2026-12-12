@@ -39,6 +39,7 @@ internal object Http {
         body: JSONObject? = null,
         max: Int = 1_048_576,
         groundlogErrors: Boolean = false,
+        readTimeout: Int = 35_000,
         open: (URL) -> HttpsURLConnection = { it.openConnection() as HttpsURLConnection },
     ): ByteArray =
         withContext(Dispatchers.IO) {
@@ -51,7 +52,7 @@ internal object Http {
                     connection.instanceFollowRedirects = false
                     connection.useCaches = false
                     connection.connectTimeout = 12_000
-                    connection.readTimeout = 35_000
+                    connection.readTimeout = readTimeout
                     connection.requestMethod = method
                     connection.setRequestProperty("Accept", "application/json, image/jpeg")
                     for ((k, v) in headers) connection.setRequestProperty(k, v)
@@ -94,7 +95,7 @@ internal object Http {
         return IOException(
             message
                 ?: when (code) {
-                    400 -> "Check the form, endpoint and model."
+                    400 -> "Request rejected (HTTP 400). Check the form, or the API key, base URL and model."
                     401,
                     403 -> "Access denied. Check the username and key in Settings."
                     404 -> "Entry or endpoint unavailable."
@@ -167,6 +168,16 @@ internal class Journal(private val settings: Settings, private val storage: Stor
             List(rows.length()) { Find.from(rows.getJSONObject(it)) }
         }
 
+    suspend fun located(): List<Find> =
+        withContext(Dispatchers.IO) {
+            val rows =
+                JSONArray(
+                    request("/v1/map", headers = auth(), max = 8 * 1024 * 1024)
+                        .toString(Charsets.UTF_8)
+                )
+            List(rows.length()) { Find.from(rows.getJSONObject(it)) }
+        }
+
     suspend fun detail(id: Long): Find =
         withContext(Dispatchers.IO) {
             Find.from(
@@ -195,6 +206,8 @@ internal class Journal(private val settings: Settings, private val storage: Stor
                     .put("location", d.location.trim())
                     .put("source", if (d.source.isEmpty()) "" else anodyneBase(d.source))
                     .put("requestId", d.requestId)
+            if (d.latitude != null && d.longitude != null)
+                payload.put("latitude", d.latitude).put("longitude", d.longitude)
             if (d.file.isNotEmpty())
                 payload.put(
                     "photo",

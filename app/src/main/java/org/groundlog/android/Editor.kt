@@ -1,5 +1,6 @@
 package org.groundlog.android
 
+import android.Manifest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -8,6 +9,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.google.android.gms.maps.model.LatLng
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 
@@ -23,6 +25,13 @@ internal fun ComposeFind(vm: JournalModel) {
     var choices by remember { mutableStateOf(emptyList<String>()) }
     var catalogueError by remember { mutableStateOf(false) }
     var consent by remember { mutableStateOf(false) }
+    var picking by remember { mutableStateOf(false) }
+    val locate =
+        rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+            granted ->
+            if (granted.values.any { it }) vm.useCurrentLocation()
+            else vm.notify("Location permission was not granted.")
+        }
     LaunchedEffect(d.substance, d.source, vm.settings.source) {
         choices = emptyList()
         catalogueError = false
@@ -134,6 +143,43 @@ internal fun ComposeFind(vm: JournalModel) {
             { vm.change(d.copy(location = clipFindText(it))) },
             enabled,
         )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(
+                onClick = { vm.geocode(d.location) },
+                enabled = enabled && d.location.isNotBlank(),
+            ) {
+                Text("Find place")
+            }
+            OutlinedButton(onClick = { picking = true }, enabled = enabled) { Text("Pick on map") }
+        }
+        OutlinedButton(
+            onClick = {
+                locate.launch(
+                    arrayOf(
+                        Manifest.permission.ACCESS_FINE_LOCATION,
+                        Manifest.permission.ACCESS_COARSE_LOCATION,
+                    )
+                )
+            },
+            enabled = enabled,
+        ) {
+            Text("Use current location")
+        }
+        if (d.latitude != null && d.longitude != null)
+            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Text(
+                    "Pinned at %.5f, %.5f".format(java.util.Locale.ROOT, d.latitude, d.longitude),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                TextButton(onClick = { vm.setCoordinates(null, null) }, enabled = enabled) {
+                    Text("Clear")
+                }
+            }
+        else
+            Text(
+                "Without a pin, the server places the find from the location text.",
+                style = MaterialTheme.typography.bodySmall,
+            )
         Text(
             "The entered fields and attached photo will be public.",
             style = MaterialTheme.typography.bodySmall,
@@ -147,6 +193,16 @@ internal fun ComposeFind(vm: JournalModel) {
         }
         TextButton(onClick = vm::requestDiscard, enabled = enabled) { Text("Discard draft") }
     }
+    if (picking)
+        LocationPickerDialog(
+            initial =
+                if (d.latitude != null && d.longitude != null) LatLng(d.latitude, d.longitude)
+                else null,
+            dismiss = { picking = false },
+        ) {
+            picking = false
+            vm.setCoordinates(it.latitude, it.longitude)
+        }
     if (vm.leaveTarget != null)
         AlertDialog(
             onDismissRequest = vm::continueEditing,

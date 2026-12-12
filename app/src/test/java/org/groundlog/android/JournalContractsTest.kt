@@ -182,12 +182,23 @@ class JournalContractsTest {
         assertTrue(runCatching { Vision.parse(Provider.Anthropic, doubled) }.isFailure)
         for (p in Provider.entries) {
             val req = Vision.build(Profile(p, p.defaultBase, p.defaultModel), "test", "abc")
-            val limit =
-                if (p == Provider.Gemini)
-                    req.body.getJSONObject("generationConfig").getInt("maxOutputTokens")
-                else req.body.getInt("max_tokens")
-            assertEquals(700, limit)
+            // Room for thinking tokens; reasoning-model endpoints reject max_tokens.
+            when (p) {
+                Provider.Gemini ->
+                    assertEquals(
+                        8192,
+                        req.body.getJSONObject("generationConfig").getInt("maxOutputTokens"),
+                    )
+                Provider.Anthropic -> assertEquals(1024, req.body.getInt("max_tokens"))
+                Provider.Compatible -> assertFalse(req.body.has("max_tokens"))
+            }
         }
+        // A thinking model that exhausts its budget returns a candidate without parts.
+        val truncated =
+            JSONObject()
+                .put("candidates", JSONArray().put(JSONObject().put("finishReason", "MAX_TOKENS")))
+        val error = runCatching { Vision.parse(Provider.Gemini, truncated) }.exceptionOrNull()
+        assertTrue(error is IllegalStateException && "output tokens" in error.message!!)
     }
 
     private class Body(data: ByteArray) : ByteArrayInputStream(data) {

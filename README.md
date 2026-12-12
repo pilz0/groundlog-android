@@ -4,15 +4,17 @@ A native Kotlin and Material 3 field journal for observations of pills, blister 
 
 ## Connect
 
-1. Open Settings on your Groundlog website. Register with Google or a configured Mastodon instance, choose a local username, and create a named device token.
+1. Open Settings on your Groundlog website. Register with an emailed sign-in link (no password), Google or a configured Mastodon instance, choose a local username, and create a named device token.
 2. In the app's Settings, enter the HTTPS address of the website's Go service, the local username and that device token. The optional Anodyne setting takes the instance base URL, such as `https://anodyne.wiki`.
 3. To enable label reading, configure a vision-capable Gemini, Anthropic, or OpenAI-compatible provider, its model and its own API key. The selected provider receives the image only when you request label reading. Review the suggestions before posting.
 
-The app uses the system photo picker. A find needs a reported substance, which can be Unknown. A public entry may also include the printed dose, brand, approximate location and one photo.
+The app uses the system photo picker. A find needs a reported substance, which can be Unknown. A public entry may also include the printed dose, brand, approximate location, a map pin and one photo. Set the pin by tapping **Pick on map**, by typing a place and tapping **Find place** (Android geocoder), or with **Use current location**. Without a pin, the server geocodes the location text. The **Map** tab shows every find with coordinates.
+
+Downloaded photos are cached on disk (64 MiB, refreshed after a week, and immediately for finds you edit or delete).
 
 ## Build and verify
 
-Use Android Studio with JDK 17, Android SDK Platform 35 and Build Tools 35.0.0. The Gradle wrapper verifies its pinned distribution checksum.
+Use Android Studio with JDK 17, Android SDK Platform 35 and Build Tools 35.0.0. The Gradle wrapper verifies its pinned distribution checksum. Maps use the Google Maps SDK with the Android-restricted key in `gradle.properties`. Override it with `-PMAPS_API_KEY=…`. In Google Cloud, add the SHA-1 of every signing key (debug and release) to that key's allowed apps, or the map tiles stay blank.
 
 ```sh
 ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug

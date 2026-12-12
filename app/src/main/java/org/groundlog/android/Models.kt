@@ -71,6 +71,8 @@ internal data class Find(
     val source: String,
     val photo: Boolean,
     val createdAt: String,
+    val latitude: Double? = null,
+    val longitude: Double? = null,
 ) {
     companion object {
         fun from(j: JSONObject) =
@@ -84,6 +86,8 @@ internal data class Find(
                 j.optString("source"),
                 j.optBoolean("hasPhoto"),
                 j.optString("createdAt"),
+                j.coordinate("latitude"),
+                j.coordinate("longitude"),
             )
     }
 }
@@ -99,6 +103,8 @@ internal data class Draft(
     val existingPhoto: Boolean = false,
     val removePhoto: Boolean = false,
     val file: String = "",
+    val latitude: Double? = null,
+    val longitude: Double? = null,
 ) {
     fun json() =
         JSONObject()
@@ -112,6 +118,8 @@ internal data class Draft(
             .put("existingPhoto", existingPhoto)
             .put("removePhoto", removePhoto)
             .put("file", file)
+            .put("latitude", latitude)
+            .put("longitude", longitude)
 
     companion object {
         fun from(j: JSONObject) =
@@ -126,6 +134,8 @@ internal data class Draft(
                 j.optBoolean("existingPhoto"),
                 j.optBoolean("removePhoto"),
                 j.optString("file"),
+                j.coordinate("latitude"),
+                j.coordinate("longitude"),
             )
 
         fun editing(f: Find) =
@@ -137,6 +147,8 @@ internal data class Draft(
                 location = f.location,
                 source = f.source,
                 existingPhoto = f.photo,
+                latitude = f.latitude,
+                longitude = f.longitude,
             )
     }
 }
@@ -155,3 +167,7 @@ internal enum class LabelField(val title: String, val jsonKey: String) {
 }
 
 internal data class Suggestion(val field: LabelField, val value: String, val evidence: String)
+
+/** Absent and JSON null both mean no coordinate. */
+internal fun JSONObject.coordinate(key: String): Double? =
+    if (isNull(key)) null else optDouble(key).takeUnless { it.isNaN() }

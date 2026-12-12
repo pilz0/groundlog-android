@@ -50,7 +50,8 @@ Return {} if nothing is legible."""
                             "generationConfig",
                             JSONObject()
                                 .put("responseMimeType", "application/json")
-                                .put("maxOutputTokens", 700),
+                                // Thinking models spend output tokens on reasoning before the answer.
+                                .put("maxOutputTokens", 8192),
                         )
                 VisionRequest(
                     "$base/models/${p.model}:generateContent",
@@ -76,7 +77,7 @@ Return {} if nothing is legible."""
                 val body =
                     JSONObject()
                         .put("model", p.model)
-                        .put("max_tokens", 700)
+                        .put("max_tokens", 1024)
                         .put(
                             "messages",
                             JSONArray()
@@ -100,10 +101,10 @@ Return {} if nothing is legible."""
                                     JSONObject().put("url", "data:image/jpeg;base64,$jpeg"),
                                 )
                         )
+                // No token cap: reasoning models reject max_tokens, and the response size is bounded.
                 val body =
                     JSONObject()
                         .put("model", p.model)
-                        .put("max_tokens", 700)
                         .put(
                             "messages",
                             JSONArray()
@@ -152,14 +153,22 @@ Return {} if nothing is legible."""
     fun parse(provider: Provider, response: JSONObject): List<Suggestion> {
         val raw =
             when (provider) {
-                Provider.Gemini ->
-                    textParts(
-                        response
-                            .getJSONArray("candidates")
-                            .getJSONObject(0)
-                            .getJSONObject("content")
-                            .getJSONArray("parts")
-                    )
+                Provider.Gemini -> {
+                    val candidate = response.optJSONArray("candidates")?.optJSONObject(0)
+                    val parts = candidate?.optJSONObject("content")?.optJSONArray("parts")
+                    if (parts == null) {
+                        val blocked = response.optJSONObject("promptFeedback")?.has("blockReason")
+                        throw IllegalStateException(
+                            when {
+                                blocked == true -> "The provider declined to read this photo."
+                                candidate?.optString("finishReason") == "MAX_TOKENS" ->
+                                    "The model ran out of output tokens. Try a non-thinking model."
+                                else -> "The model returned no label text."
+                            }
+                        )
+                    }
+                    textParts(parts)
+                }
                 Provider.Anthropic -> textParts(response.getJSONArray("content"))
                 Provider.Compatible ->
                     when (
@@ -196,7 +205,14 @@ Return {} if nothing is legible."""
         withContext(Dispatchers.IO) {
             val request = build(profile, key, Base64.encodeToString(photo, Base64.NO_WRAP))
             val data =
-                Http.bytes(request.url, "POST", request.headers, request.body, max = 256 * 1024)
+                Http.bytes(
+                    request.url,
+                    "POST",
+                    request.headers,
+                    request.body,
+                    max = 256 * 1024,
+                    readTimeout = 90_000,
+                )
             try {
                 parse(profile.provider, JSONObject(String(data)))
             } catch (_: org.json.JSONException) {
